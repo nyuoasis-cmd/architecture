@@ -407,6 +407,7 @@ export default function ContentPanel({
               </p>
               <div className="min-h-0 flex-1">
                 <LabTab
+                  includeTeacherAuth={!isSessionRoute || teacherPanel}
                   onExit={() => setContentTab('read')}
                   onStateChange={(labState) => {
                     const at = missionIndexOf(labState);
@@ -426,7 +427,7 @@ export default function ContentPanel({
             // 🔑 구간표에 없는 문항(카드가 견학 유지로 확정한 것)은 아래 견학 갈래로 내려간다.
             <div className="flex h-full min-h-0 flex-col overflow-y-auto">
               <div className="min-h-[420px] flex-1">
-                <MiniLabTab lab={getMiniLab(chapter.id)!} qaId={qaId} />
+                <MiniLabTab includeTeacherAuth={!isSessionRoute || teacherPanel} lab={getMiniLab(chapter.id)!} qaId={qaId} />
               </div>
               {/* 23강 복합 — 묶음이 완성되면(서버 판정) 졸업 전시가 터미널 아래에 열린다. */}
               <ExhibitSlot chapterId={chapter.id} />

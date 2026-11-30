@@ -26,6 +26,14 @@ npm run build
 npm start
 ```
 
+### AI 사용 승인제 환경 변수
+
+| 서버 환경 변수 | 값과 동작 |
+| --- | --- |
+| `AI_GATE_MODE` | `off` 또는 미설정이면 승인 API를 호출하지 않습니다. `observe`는 승인 판단을 기록하고 실습을 계속 진행합니다. `enforce`는 무료 체험을 소진한 계정의 AI 요청에 403을 반환합니다. |
+| `AI_GATE_URL` | `https://teachermate.co.kr/api/ai-gate` |
+| `AI_GATE_SECRET` | 티처메이트 승인 API와 공유하는 서버 비밀 값입니다. |
+
 ## 디렉토리
 
 ```

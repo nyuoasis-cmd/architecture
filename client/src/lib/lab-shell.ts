@@ -37,7 +37,7 @@ export function aiSay(text: string): LabEvent {
 }
 
 export type LabEvent =
-  | { kind: 'line'; text: string; tone: LabTone }
+  | { kind: 'line'; text: string; tone: LabTone; showAiTrialContact?: true }
   | { kind: 'clear' }
   | { kind: 'exit' }
   /** 옆 패널 편집기를 연다. 🚨 터미널 안에서 nano·heredoc 을 흉내 내지 않는다 — 태블릿엔 Ctrl·Esc 가 없다. */

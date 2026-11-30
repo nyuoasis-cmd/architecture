@@ -10,11 +10,13 @@ import {
   type MiniEffect,
   type MiniLab,
 } from '../../lib/mini-lab';
-import { labAsk, labBundle, labSaveArtifact, labVoice } from '../../lib/lab-api';
+import { failureLines, labAsk, labBundle, labSaveArtifact, labVoice } from '../../lib/lab-api';
 import { useLearnStore } from '../../store/learn-store';
+import AiTrialNotice from './AiTrialNotice';
 
 type MiniLabTabProps = {
   lab: MiniLab;
+  includeTeacherAuth: boolean;
   /** 이 문항의 미션 구간 안내(머리말) — 없는 문항은 전체를 안내. */
   qaId: string;
 };
@@ -26,7 +28,7 @@ type MiniLabTabProps = {
  * 🚨 작업은 스토어(miniSession)에 산다 — 읽기 탭 한 번에 안 날아간다.
  * 🚨 AI 실패는 조용히 사라지지 않는다 — ask 는 «(대체 응답)» 풀, voice 는 검수된 안내로 잇는다.
  */
-export default function MiniLabTab({ lab, qaId }: MiniLabTabProps) {
+export default function MiniLabTab({ lab, qaId, includeTeacherAuth }: MiniLabTabProps) {
   const session = useLearnStore((store) => store.miniSession);
   const setSession = useLearnStore((store) => store.setMiniSession);
   const live = session && session.scopeId === lab.scopeId ? session : null;
@@ -138,8 +140,12 @@ export default function MiniLabTab({ lab, qaId }: MiniLabTabProps) {
     say([{ kind: 'line', text: '  … 부르는 중', tone: 'dim' }]);
     try {
       if (effect.kind === 'ask') {
-        const result = await labAsk(effect.text);
+        const result = await labAsk(effect.text, includeTeacherAuth);
         if (!result.ok) {
+          if (result.failure.kind === 'trial-exhausted') {
+            say(failureLines(result.failure));
+            return;
+          }
           // 🚨 AI «필수»인 강이 여기 기댄다 — 대체 응답 풀(검수분)로 수업이 이어진다(SDD 결정 14).
           say(askFallbackLines(lab, fallbackUsed));
           setFallbackUsed((count) => count + 1);
@@ -160,8 +166,12 @@ export default function MiniLabTab({ lab, qaId }: MiniLabTabProps) {
         text: effect.text,
         missionGoal: mission?.goal ?? '',
         nextCommand: nextStepOfMini(lab, state) ?? '',
-      });
+      }, includeTeacherAuth);
       if (!result.ok) {
+        if (result.failure.kind === 'trial-exhausted') {
+          say(failureLines(result.failure));
+          return;
+        }
         const rows: LabEvent[] = [
           { kind: 'line', text: `${AI_PREFIX} (대체 응답) 지금 AI 연결이 어려워, 검수된 안내로 대신해요.`, tone: 'ai' },
         ];
@@ -283,7 +293,7 @@ export default function MiniLabTab({ lab, qaId }: MiniLabTabProps) {
             {rendered.map((event, index) => (
               <div key={index} className={`whitespace-pre-wrap break-words ${TONE_CLASS[event.tone]}`}>
                 {/* 🚨 여기는 `textContent` 다. innerHTML 금지 — 학생이 친 문자열이 섞여 있다. */}
-                {event.text === '' ? ' ' : event.text}
+                {event.showAiTrialContact ? <AiTrialNotice message={event.text} /> : event.text || ' '}
               </div>
             ))}
           </div>
