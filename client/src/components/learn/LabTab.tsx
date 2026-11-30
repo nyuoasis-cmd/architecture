@@ -17,11 +17,13 @@ import {
 } from '../../lib/lab-shell';
 import { LAB_MISSIONS } from '../../data/vibe-lab-ch18';
 import { checkAll, passCount } from '../../lib/lab-checker';
-import { failureLines, labAsk, labLatestSubmission, labReview, labSubmit, labVerify, labVoice } from '../../lib/lab-api';
+import { failureLines, labAsk, labLatestSubmission, labReview, labSubmit, labVerify, labVoice, type LabFailure } from '../../lib/lab-api';
 import { useLearnStore } from '../../store/learn-store';
+import AiTrialNotice from './AiTrialNotice';
 
 type LabTabProps = {
   qaId: string;
+  includeTeacherAuth: boolean;
   /** 지금 미션이 바뀌면 좌측 목차가 따라 움직인다. */
   onStateChange?: (state: LabState) => void;
   /** `exit` — 실습실에서 나간다. */
@@ -42,7 +44,7 @@ type LabTabProps = {
  * 🔑 xterm.js 가 아니라 **평범한 `<input>`** 이다 — 그래서 한글 입력·IME 위험이 0 이고,
  *    태블릿에서 Ctrl·Esc 가 없어도 쓸 수 있다(2026-08-15 정정).
  */
-export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
+export default function LabTab({ qaId, includeTeacherAuth, onStateChange, onExit }: LabTabProps) {
   /**
    * 🚨 실습 작업은 **컴포넌트 밖(스토어)에** 산다. 우측 탭이 조건부 렌더라, 여기 두면
    *    학생이 📖 읽기 탭에 한 번 들렀다 오는 것만으로 90분 작업이 통째로 사라진다
@@ -180,6 +182,10 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
     setLines((prev) => [...prev, ...rows.map((row) => ({ kind: 'line' as const, text: row.text, tone: row.tone }))]);
   };
 
+  const sayFailure = (failure: LabFailure) => {
+    setLines((prev) => [...prev, ...failureLines(failure)]);
+  };
+
   /**
    * 🚨 AI 를 부르는 **유일한 자리**. 셸은 순수 함수라 의도만 내보내고, 실제 호출은 여기서만 일어난다.
    * 🚨 막힌 이유를 뭉치지 않는다 — 돈 천장 · 내 횟수 소진 · 너무 자주 · 고장은 학생이 할 일이 다르다.
@@ -202,9 +208,10 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
           text: intent.text,
           missionGoal: mission?.goal ?? '',
           nextCommand: step.command ?? '',
-        });
+        }, includeTeacherAuth);
         if (!result.ok) {
-          setLines((prev) => [...prev, ...voiceFallbackLines(from)]);
+          if (result.failure.kind === 'trial-exhausted') sayFailure(result.failure);
+          else setLines((prev) => [...prev, ...voiceFallbackLines(from)]);
           return;
         }
         const said: { text: string; tone: LabTone }[] = result.data.reply.map((row) => ({
@@ -222,9 +229,9 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
       }
 
       if (intent.mode === 'ask') {
-        const result = await labAsk(intent.text);
+        const result = await labAsk(intent.text, includeTeacherAuth);
         if (!result.ok) {
-          say(failureLines(result.failure));
+          sayFailure(result.failure);
           return;
         }
         say([{ text: result.data.answer, tone: 'plain' }]);
@@ -232,9 +239,9 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
       }
 
       if (intent.mode === 'review') {
-        const result = await labReview(intent.text);
+        const result = await labReview(intent.text, includeTeacherAuth);
         if (!result.ok) {
-          say(failureLines(result.failure));
+          sayFailure(result.failure);
           return;
         }
         const { good, issues } = result.data.review;
@@ -256,9 +263,9 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
       }
 
       // verify — 내 규칙대로 두 번 시켜 보고, **결정적 검사기**로 판정한다.
-      const result = await labVerify(intent.text);
+      const result = await labVerify(intent.text, includeTeacherAuth);
       if (!result.ok) {
-        say(failureLines(result.failure));
+        sayFailure(result.failure);
         return;
       }
       const outputs = result.data.outputs;
@@ -311,9 +318,9 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
     setBusy(true);
     say([{ text: '  … 서버가 여러분의 규칙으로 시켜 보는 중', tone: 'dim' }]);
     try {
-      const result = await labSubmit(qaId, rules);
+      const result = await labSubmit(qaId, rules, includeTeacherAuth);
       if (!result.ok) {
-        say(failureLines(result.failure));
+        sayFailure(result.failure);
         return;
       }
       const { revision, verdict } = result.data;
@@ -380,7 +387,7 @@ export default function LabTab({ qaId, onStateChange, onExit }: LabTabProps) {
         {rendered.map((event, index) => (
           <div key={index} className={`whitespace-pre-wrap break-words ${TONE_CLASS[event.tone]}`}>
             {/* 🚨 여기는 `textContent` 다. 절대 innerHTML 로 바꾸지 말 것 — 학생이 친 문자열이 섞여 있다. */}
-            {event.text === '' ? ' ' : event.text}
+            {event.showAiTrialContact ? <AiTrialNotice message={event.text} /> : event.text || ' '}
           </div>
         ))}
       </div>

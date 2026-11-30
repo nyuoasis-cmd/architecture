@@ -4,6 +4,7 @@ import { resolveActorId } from '../lib/actor-id';
 import { classStatus, LabSubmitUnavailableError, latestSubmission, submit, toLabActor } from '../lib/lab-submissions';
 import { LabArtifactsUnavailableError, latestArtifacts, saveArtifact } from '../lib/lab-artifacts';
 import { getRequestUser } from '../lib/auth';
+import { runLabAi } from '../lib/lab-ai-gate';
 import { getSupabaseAdminClient } from '../lib/supabase';
 import {
   askQuestion,
@@ -22,7 +23,8 @@ import {
  * 🚨 **학생당 횟수 한도도, 앱 안의 지출 천장도 없다**(2026-08-15 jery). 상한은 API 키 쪽에 있다.
  *    「중요한 건 수업이지 비용이 아니다」 — 앱 안의 천장은 수업을 멈출 자리를 하나 더 만드는 것이다.
  *
- * 🚨 **막힌 이유는 여전히 뭉치지 않는다.** 남은 둘은 조치가 다르다:
+ * 실습실은 막힌 이유에 따라 다른 조치를 안내한다.
+ *      403 = 티처메이트 무료 체험을 다 썼다 → 티처메이트에 문의한다
  *      429 = 지금 붐빈다 → 몇 초 뒤 다시 (횟수가 닳은 게 아니다)
  *      503 = 고장·미설정 → 교사에게 알린다
  */
@@ -85,7 +87,9 @@ router.post('/review', async (req, res) => {
     return;
   }
   try {
-    const review = await reviewDraft(parsed.data.draft, abortSignalOf(req));
+    const review = await runLabAi(req, res, 'lab-review', () =>
+      reviewDraft(parsed.data.draft, abortSignalOf(req)));
+    if (review === null) return;
     res.json({ review });
   } catch (caught) {
     handle(caught, res, 'review');
@@ -101,7 +105,9 @@ router.post('/verify', async (req, res) => {
     return;
   }
   try {
-    const outputs = await verifyWithRules(parsed.data.rules, abortSignalOf(req));
+    const outputs = await runLabAi(req, res, 'lab-verify', () =>
+      verifyWithRules(parsed.data.rules, abortSignalOf(req)));
+    if (outputs === null) return;
     res.json({ outputs });
   } catch (caught) {
     handle(caught, res, 'verify');
@@ -116,7 +122,9 @@ router.post('/ask', async (req, res) => {
     return;
   }
   try {
-    const answer = await askQuestion(parsed.data.question, abortSignalOf(req));
+    const answer = await runLabAi(req, res, 'lab-ask', () =>
+      askQuestion(parsed.data.question, abortSignalOf(req)));
+    if (answer === null) return;
     res.json({ answer });
   } catch (caught) {
     handle(caught, res, 'ask');
@@ -138,7 +146,9 @@ router.post('/voice', async (req, res) => {
     return;
   }
   try {
-    const voice = await interpretVoice(parsed.data, abortSignalOf(req));
+    const voice = await runLabAi(req, res, 'lab-voice', () =>
+      interpretVoice(parsed.data, abortSignalOf(req)));
+    if (voice === null) return;
     res.json({ reply: voice.reply, suggestedCommand: voice.suggest });
   } catch (caught) {
     handle(caught, res, 'voice');
@@ -155,9 +165,10 @@ router.post('/submit', async (req, res) => {
   }
   const actor = toLabActor(resolveActorId(req));
   try {
-    const result = await submit(actor, parsed.data.qaId, parsed.data.rules, (rules) =>
-      verifyWithRules(rules, abortSignalOf(req)),
-    );
+    const result = await runLabAi(req, res, 'lab-submit', () =>
+      submit(actor, parsed.data.qaId, parsed.data.rules, (rules) =>
+        verifyWithRules(rules, abortSignalOf(req))));
+    if (result === null) return;
     // 🔑 계보 사본(규칙 한 장) — SDD 결정 15. 🚨 **비치명**: 계보 테이블이 아직 없어도
     //    제출은 성공해야 한다(5f6ed39 선례 — 배포 순서가 수업을 멈추지 않게). 로그만 남긴다.
     try {

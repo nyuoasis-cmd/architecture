@@ -1,28 +1,23 @@
-/**
- * 실습실 ↔ 서버.
- *
- * 🚨 **학생당 횟수 한도가 없다**(2026-08-15 jery). 그래서 「남은 횟수」도 세지 않고 보여 주지 않는다 —
- *    수업 도중 「횟수를 다 썼습니다」를 만나는 것이, 학생이 AI 를 몇 번 더 부르는 것보다 나쁘다.
- *
- * 🚨 그래도 막힌 이유는 뭉치지 않는다. 남은 둘은 학생이 할 일이 다르다:
- *    「지금 붐빈다」(몇 초 뒤 다시)와 「고장」(선생님께 알린다).
- */
+import { getTeacherAuthHeaders } from './auth';
+import type { LabEvent } from './lab-shell';
 
 export type LabFailure =
+  | { kind: 'trial-exhausted'; message: string }
   | { kind: 'rate'; retryAfterSeconds: number }
   | { kind: 'unavailable'; reason: string }
   | { kind: 'failed' };
 
 export type LabApiResult<T> = { ok: true; data: T } | { ok: false; failure: LabFailure };
 
-type Envelope = { error?: string; reason?: string; retryAfterSeconds?: number };
+type Envelope = { code?: string; message?: string; reason?: string; retryAfterSeconds?: number };
 
-async function post<T>(path: string, body: unknown): Promise<LabApiResult<T>> {
+async function post<T>(path: string, body: unknown, includeTeacherAuth = false): Promise<LabApiResult<T>> {
+  const auth = includeTeacherAuth ? await getTeacherAuthHeaders().catch(() => ({})) : {};
   let response: Response;
   try {
     response = await fetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...auth },
       body: JSON.stringify(body),
     });
   } catch {
@@ -33,6 +28,9 @@ async function post<T>(path: string, body: unknown): Promise<LabApiResult<T>> {
   const payload = (await response.json().catch(() => null)) as (Envelope & T) | null;
 
   if (response.ok && payload) return { ok: true, data: payload as T };
+  if (response.status === 403 && payload?.code === 'AI_TRIAL_EXHAUSTED' && typeof payload.message === 'string') {
+    return { ok: false, failure: { kind: 'trial-exhausted', message: payload.message } };
+  }
 
   const failure: LabFailure =
     response.status === 429
@@ -46,24 +44,27 @@ async function post<T>(path: string, body: unknown): Promise<LabApiResult<T>> {
 
 export type LabReview = { good: string; issues: { where: string; why: string }[] };
 
-export function labReview(draft: string) {
-  return post<{ review: LabReview }>('/api/lab/review', { draft });
+export function labReview(draft: string, includeTeacherAuth: boolean) {
+  return post<{ review: LabReview }>('/api/lab/review', { draft }, includeTeacherAuth);
 }
 
-export function labVerify(rules: string) {
-  return post<{ outputs: string[] }>('/api/lab/verify', { rules });
+export function labVerify(rules: string, includeTeacherAuth: boolean) {
+  return post<{ outputs: string[] }>('/api/lab/verify', { rules }, includeTeacherAuth);
 }
 
-export function labAsk(question: string) {
-  return post<{ answer: string }>('/api/lab/ask', { question });
+export function labAsk(question: string, includeTeacherAuth: boolean) {
+  return post<{ answer: string }>('/api/lab/ask', { question }, includeTeacherAuth);
 }
 
 /**
  * AI 목소리 2단 — 로컬이 못 알아들은 자유 문장 해석 (SDD 결정 6).
  * 🚨 suggestedCommand 는 제안이다. 받는 쪽은 절대 대신 실행하지 않는다 — 표시까지만.
  */
-export function labVoice(payload: { text: string; missionGoal: string; nextCommand: string }) {
-  return post<{ reply: string[]; suggestedCommand: string | null }>('/api/lab/voice', payload);
+export function labVoice(
+  payload: { text: string; missionGoal: string; nextCommand: string },
+  includeTeacherAuth: boolean,
+) {
+  return post<{ reply: string[]; suggestedCommand: string | null }>('/api/lab/voice', payload, includeTeacherAuth);
 }
 
 /** 체험 산출물 한 장을 계보에 쌓는다(SDD 결정 15). 'rules' 는 제출 경로가 따로 쌓는다. */
@@ -83,22 +84,24 @@ export function labBundle() {
  * 막힌 이유를 학생이 읽을 문장으로. 🚨 **다음에 무엇을 할지**까지 적는다 —
  *    「실패했습니다」만 쓰면 학생은 그저 다시 누른다.
  */
-export function failureLines(failure: LabFailure): { text: string; tone: 'bad' | 'warn' | 'dim' }[] {
+export function failureLines(failure: LabFailure): Extract<LabEvent, { kind: 'line' }>[] {
   switch (failure.kind) {
+    case 'trial-exhausted':
+      return [{ kind: 'line', text: failure.message, tone: 'warn', showAiTrialContact: true }];
     case 'rate':
       return [
-        { text: `지금 다른 친구들이 몰려 있습니다. ${failure.retryAfterSeconds}초 뒤에 다시 해 주세요.`, tone: 'warn' },
-        { text: '  여러분 잘못이 아니고, 쓸 수 있는 횟수가 줄어들지도 않습니다.', tone: 'dim' },
+        { kind: 'line', text: `지금 다른 친구들이 몰려 있습니다. ${failure.retryAfterSeconds}초 뒤에 다시 해 주세요.`, tone: 'warn' },
+        { kind: 'line', text: '  여러분 잘못이 아니고, 쓸 수 있는 횟수가 줄어들지도 않습니다.', tone: 'dim' },
       ];
     case 'unavailable':
       return [
-        { text: '지금은 AI 를 부를 수 없습니다 — 실시간 호출 실패.', tone: 'bad' },
-        { text: '  선생님께 알려 주세요. 여러분 잘못이 아닙니다.', tone: 'dim' },
+        { kind: 'line', text: '지금은 AI 를 부를 수 없습니다 — 실시간 호출 실패.', tone: 'bad' },
+        { kind: 'line', text: '  선생님께 알려 주세요. 여러분 잘못이 아닙니다.', tone: 'dim' },
       ];
     default:
       return [
-        { text: '실시간 호출 실패 — 잠시 뒤 다시 해 주세요.', tone: 'bad' },
-        { text: '  이건 우리 쪽 문제입니다. 몇 번이고 다시 시도해도 됩니다.', tone: 'dim' },
+        { kind: 'line', text: '실시간 호출 실패 — 잠시 뒤 다시 해 주세요.', tone: 'bad' },
+        { kind: 'line', text: '  이건 우리 쪽 문제입니다. 몇 번이고 다시 시도해도 됩니다.', tone: 'dim' },
       ];
   }
 }
@@ -106,8 +109,8 @@ export function failureLines(failure: LabFailure): { text: string; tone: 'bad' |
 export type LabVerdictRow = { name: string; ok: boolean; reason?: string };
 export type LabVerdict = { outputs: string[]; rows: LabVerdictRow[]; passed: number; total: number };
 
-export function labSubmit(qaId: string, rules: string) {
-  return post<{ revision: number; verdict: LabVerdict }>('/api/lab/submit', { qaId, rules });
+export function labSubmit(qaId: string, rules: string, includeTeacherAuth: boolean) {
+  return post<{ revision: number; verdict: LabVerdict }>('/api/lab/submit', { qaId, rules }, includeTeacherAuth);
 }
 
 /**
